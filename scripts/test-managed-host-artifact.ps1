@@ -81,9 +81,16 @@ try {
     $original = "# fixture only`nport = 58123`nfile_state = sunshine_state.json`nmax_bitrate = 2000`n"
     [IO.File]::WriteAllText($config, $original)
     [IO.File]::WriteAllText($state, '{"fixture_only":"synthetic pairing/credential sentinel"}')
-    # Inheritance supplies the DACL, but not necessarily the trusted owner.
+    # Only the chain down to the binary/config needs explicit ownership. The
+    # portable package also contains a large resource tree that this test never writes.
     $adminSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
-    foreach ($item in @((Get-Item -LiteralPath $extract)) + @(Get-ChildItem -LiteralPath $extract -Force -Recurse)) {
+    $chain = @($exe, $config, $configDir)
+    for ($dir = (Split-Path -Parent $exe); $dir -ne $fixture; $dir = (Split-Path -Parent $dir)) {
+        if (-not $dir.StartsWith($fixture + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected artifact layout.' }
+        $chain += $dir
+    }
+    foreach ($path in ($chain | Select-Object -Unique)) {
+        $item = Get-Item -LiteralPath $path
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point in artifact fixture.' }
         $itemAcl = Get-Acl -LiteralPath $item.FullName
         $itemAcl.SetOwner($adminSid)
