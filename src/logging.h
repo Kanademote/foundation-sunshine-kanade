@@ -47,7 +47,7 @@ namespace logging {
    * @examples_end
    */
   [[nodiscard]] std::unique_ptr<deinit_t>
-  init(int min_log_level, const std::string &log_file, bool restore_log);
+  init(int min_log_level, const std::string &log_file, bool restore_log, bool stderr_only = false);
 
   /**
    * @brief Setup AV logging.

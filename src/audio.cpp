@@ -589,6 +589,11 @@ namespace audio {
       if (!config::audio.sink.empty()) sink = &config::audio.sink;
       capture_channels = stream.channelCount;
       capture_mapping = stream.mapping;
+      const auto frame_size = config.packetDuration * stream.sampleRate / 1000;
+      const bool continuous_audio = config.flags[config_t::CONTINUOUS_AUDIO];
+      if (config.observe_default_sink_only) {
+        return control->microphone(capture_mapping, capture_channels, stream.sampleRate, frame_size, continuous_audio, {});
+      }
       if (ref->sink.null && (!play_on_host || sink->empty() || ref->sink.null_is_selected_device)) {
         if (const auto &route = muted_route_for_stream()) {
           sink = route->sink;
@@ -596,8 +601,6 @@ namespace audio {
           capture_mapping = route->mapping;
         }
       }
-      const auto frame_size = config.packetDuration * stream.sampleRate / 1000;
-      const bool continuous_audio = config.flags[config_t::CONTINUOUS_AUDIO];
       const std::string capture_sink = config::audio.sink.empty() ? std::string {} : *sink;
       return control->microphone(capture_mapping, capture_channels, stream.sampleRate, frame_size, continuous_audio, capture_sink);
     };
@@ -612,6 +615,7 @@ namespace audio {
     };
 
     auto apply_host_audio_sink = [&](bool play_on_host) -> bool {
+      if (config.observe_default_sink_only) return true;
       std::lock_guard lock { ref->sink_mutex };
       return audio_sink_switch::apply_target_sink(
         *control,

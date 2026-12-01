@@ -713,7 +713,8 @@ namespace video {
     encoder_t &encoder,
     bool expect_failure,
     const std::optional<std::string> &probe_capture_override,
-    const std::string &probe_display_name);
+    const std::string &probe_display_name,
+    bool persist_probe_marker = true);
 
   /**
    * @brief Probe encoders and select the preferred encoder.
@@ -731,7 +732,7 @@ namespace video {
   forget_encoder_probe_result();
 
   int
-  probe_encoders(std::optional<probe_target_t> target = std::nullopt);
+  probe_encoders(std::optional<probe_target_t> target = std::nullopt, bool persist_probe_marker = true);
 
   /** One codec of a health-check probe. */
   struct doctor_codec_result_t {

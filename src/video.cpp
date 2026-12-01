@@ -5074,7 +5074,8 @@ namespace video {
     const std::optional<std::string> &probe_capture_override,
     const std::string &probe_display_name,
     std::string *failure,
-    bool every_codec) {
+    bool every_codec,
+    bool persist_probe_marker = true) {
     auto fail_with = [failure](const char *reason) {
       if (failure) *failure = reason;
       return false;
@@ -5083,12 +5084,15 @@ namespace video {
     // the other encoders run. A person who asked for this encoder, and a check the person started (every_codec), are not held back.
     // The marker of the previous process is read first, on every path (an encoder set in the settings, a check the person started): the marker written below would
     // otherwise replace it before it was ever read, and the next start would walk into the same crash again.
-    const auto &interrupted_by_previous = interrupted_probe_of_previous_process();
-    if (encoder_probe_guard::should_skip(interrupted_by_previous, std::string { encoder.name }, config::video.encoder, every_codec)) {
-      BOOST_LOG(warning) << "Skipping encoder ["sv << encoder.name << "]: the previous start ended while it was being probed; it is tried again at the next start"sv;
-      return fail_with("previous_start_crashed");
+    std::optional<encoder_probe_guard::scope_t> probe_marker;
+    if (persist_probe_marker) {
+      const auto &interrupted_by_previous = interrupted_probe_of_previous_process();
+      if (encoder_probe_guard::should_skip(interrupted_by_previous, std::string { encoder.name }, config::video.encoder, every_codec)) {
+        BOOST_LOG(warning) << "Skipping encoder ["sv << encoder.name << "]: the previous start ended while it was being probed; it is tried again at the next start"sv;
+        return fail_with("previous_start_crashed");
+      }
+      probe_marker.emplace(platf::appdata(), std::string { encoder.name });
     }
-    const encoder_probe_guard::scope_t probe_marker { platf::appdata(), std::string { encoder.name } };
     std::shared_ptr<platf::display_t> disp;
     const auto configured_capture_backend = config::video.capture;
 
@@ -5317,8 +5321,9 @@ namespace video {
     encoder_t &encoder,
     bool expect_failure,
     const std::optional<std::string> &probe_capture_override,
-    const std::string &probe_display_name) {
-    return validate_encoder_detailed(encoder, expect_failure, probe_capture_override, probe_display_name, nullptr, false);
+    const std::string &probe_display_name,
+    bool persist_probe_marker) {
+    return validate_encoder_detailed(encoder, expect_failure, probe_capture_override, probe_display_name, nullptr, false, persist_probe_marker);
   }
 
   std::vector<std::string>
@@ -5440,7 +5445,7 @@ namespace video {
   }
 
   int
-  probe_encoders(std::optional<probe_target_t> target) {
+  probe_encoders(std::optional<probe_target_t> target, bool persist_probe_marker) {
     std::lock_guard probe_lock { probe_mutex() };
     last_encoder_probe_result = {
       probe_error_e::none,
@@ -5619,7 +5624,7 @@ namespace video {
                 *encoder,
                 expect_failure_for(encoder),
                 probe_capture_override,
-                probe_display_name)) {
+                probe_display_name, persist_probe_marker)) {
             pos = encoder_list.erase(pos);
             break;
           }
@@ -5651,7 +5656,7 @@ namespace video {
               *encoder,
               expect_failure_for(encoder),
               probe_capture_override,
-              probe_display_name)) {
+              probe_display_name, persist_probe_marker)) {
           pos = encoder_list.erase(pos);
           continue;
         }
@@ -5692,7 +5697,7 @@ namespace video {
               *encoder,
               expect_failure_for(encoder),
               probe_capture_override,
-              probe_display_name)) {
+              probe_display_name, persist_probe_marker)) {
           pos = encoder_list.erase(pos);
           continue;
         }

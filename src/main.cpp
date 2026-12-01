@@ -61,6 +61,7 @@
   #endif
   #include <windows.h>
   #include "../tools/sunshinesvc_state.h"
+  #include "rustdesk_managed.h"
 
 namespace {
   // Captures the value main() ends up returning so the atexit terminator can use it.
@@ -342,6 +343,23 @@ private:
 
 int
 main(int argc, char *argv[]) {
+  // Never let a malformed managed invocation fall through to native startup.
+  for (int i = 1; i < argc; ++i) {
+    if (std::string_view(argv[i]) == "--rustdesk-managed"sv) {
+#ifdef _WIN32
+      return i == 1 ? rustdesk_managed::run(argc, argv) : 2;
+#else
+      std::cerr << "RustDesk managed mode requires Windows\n";
+      return 2;
+#endif
+    }
+  }
+#ifdef _WIN32
+  if (rustdesk_managed::native_start_blocked()) {
+    std::cerr << "Sunshine: native startup is disabled in the RustDesk managed installation\n";
+    return 2;
+  }
+#endif
   lifetime::argv = argv;
 
 #ifdef _WIN32

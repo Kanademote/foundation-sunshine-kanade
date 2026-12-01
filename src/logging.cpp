@@ -234,7 +234,7 @@ namespace logging {
    * @examples_end
    */
   [[nodiscard]] std::unique_ptr<deinit_t>
-  init(int min_log_level, const std::string &log_file, bool restore_log) {
+  init(int min_log_level, const std::string &log_file, bool restore_log, bool stderr_only) {
     if (console_sink || file_sink_ptr || file_ostream_sink) {
       // Deinitialize the logging system before reinitializing it. This can probably only ever be hit in tests.
       deinit();
@@ -245,7 +245,7 @@ namespace logging {
     // Console sink (async, stdout)
 #ifndef SUNSHINE_TESTS
     console_sink = boost::make_shared<text_sink>();
-    boost::shared_ptr<std::ostream> stream { &std::cout, boost::null_deleter() };
+    boost::shared_ptr<std::ostream> stream { stderr_only ? &std::cerr : &std::cout, boost::null_deleter() };
     console_sink->locked_backend()->add_stream(stream);
     console_sink->locked_backend()->auto_flush(true);
     console_sink->set_filter(severity >= min_log_level);
@@ -253,6 +253,10 @@ namespace logging {
     console_sink->set_exception_handler(bl::make_exception_suppressor());
     bl::core::get()->add_sink(console_sink);
 #endif
+
+    if (stderr_only) {
+      return std::make_unique<deinit_t>();
+    }
 
     // 转写现有日志文件
     if (config::sunshine.restore_log) {

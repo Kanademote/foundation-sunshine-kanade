@@ -94,6 +94,8 @@ namespace audio {
     // source when host playback is toggled. A missing pointer keeps the
     // negotiated session value for older callers.
     std::shared_ptr<std::atomic_bool> host_audio_enabled;
+    // Managed capture observes the existing playback endpoint, never changing it.
+    bool observe_default_sink_only = false;
   };
 
   struct audio_ctx_t {
