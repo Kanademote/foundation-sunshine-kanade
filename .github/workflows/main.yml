@@ -81,7 +81,7 @@ jobs:
 
       - name: Submodules
         shell: bash
-        run: scripts/ci/init-submodules.sh windows-package
+        run: bash scripts/ci/init-submodules.sh windows-package
 
       - name: Toolchain
         uses: ./.github/actions/windows-toolchain
