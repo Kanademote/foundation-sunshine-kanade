@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <io.h>
 #include <shlobj.h>
@@ -184,6 +185,47 @@ namespace rustdesk_managed {
     return (seen & required) == required;
   }
 
+  inline bool
+  divert_stdout() {
+    const auto stderr_handle = GetStdHandle(STD_ERROR_HANDLE);
+    const int stderr_fd = _fileno(stderr);
+    const int stdout_fd = _fileno(stdout);
+    // A GUI/service process can have no CRT descriptor (-2), even if the
+    // Win32 standard handles exist. Never pass a negative descriptor to _dup2.
+    if (stderr_handle && stderr_handle != INVALID_HANDLE_VALUE && GetFileType(stderr_handle) != FILE_TYPE_UNKNOWN &&
+        stdout_fd >= 0 && stderr_fd >= 0 && _dup2(stderr_fd, stdout_fd) == 0) {
+      return SetStdHandle(STD_OUTPUT_HANDLE, stderr_handle) != FALSE;
+    }
+    const auto sink = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+      nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (sink == INVALID_HANDLE_VALUE) return false;
+    // CRT ownership is separate from the Win32 standard handle; _dup2 may
+    // close the old CRT stdout handle. Keep the Win32 sink for process lifetime.
+    if (stdout_fd >= 0) {
+      HANDLE crt_sink = nullptr;
+      const auto self = GetCurrentProcess();
+      if (!DuplicateHandle(self, sink, self, &crt_sink, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        CloseHandle(sink);
+        return false;
+      }
+      const int sink_fd = _open_osfhandle(reinterpret_cast<std::intptr_t>(crt_sink), _O_WRONLY | _O_BINARY);
+      if (sink_fd < 0) {
+        CloseHandle(crt_sink);
+        CloseHandle(sink);
+        return false;
+      }
+      const int redirected = _dup2(sink_fd, stdout_fd);
+      if (sink_fd != stdout_fd) _close(sink_fd);
+      if (redirected != 0) {
+        CloseHandle(sink);
+        return false;
+      }
+    }
+    if (SetStdHandle(STD_OUTPUT_HANDLE, sink)) return true;
+    CloseHandle(sink);
+    return false;
+  }
+
   inline int
   stream() {
     const auto lease = GetStdHandle(STD_INPUT_HANDLE);
@@ -197,9 +239,11 @@ namespace rustdesk_managed {
     // Win32 stdout from the capture stack to stderr.
     HANDLE media = nullptr;
     const auto self = GetCurrentProcess();
-    if (!DuplicateHandle(self, output, self, &media, 0, FALSE, DUPLICATE_SAME_ACCESS) ||
-        _dup2(_fileno(stderr), _fileno(stdout)) != 0 ||
-        !SetStdHandle(STD_OUTPUT_HANDLE, GetStdHandle(STD_ERROR_HANDLE))) return 2;
+    if (!DuplicateHandle(self, output, self, &media, 0, FALSE, DUPLICATE_SAME_ACCESS)) return 2;
+    if (!divert_stdout()) {
+      CloseHandle(media);
+      return 2;
+    }
     std::thread(watch_lease, lease).detach();
 
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) ||
