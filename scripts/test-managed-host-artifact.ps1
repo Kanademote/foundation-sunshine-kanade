@@ -20,7 +20,8 @@ $ErrorActionPreference = 'Stop'
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or -not [Environment]::Is64BitProcess) {
     throw 'Use 64-bit Windows PowerShell (powershell.exe).'
 }
-if (-not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole('Administrator')) {
+$principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'An elevated Administrator PowerShell is required to create the protected fixture.'
 }
 $zip = (Resolve-Path -LiteralPath $ArtifactZip).ProviderPath
