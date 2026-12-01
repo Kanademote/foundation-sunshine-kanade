@@ -1,0 +1,56 @@
+/**
+ * @file src/platform/windows/windows.rc.in
+ * @brief Windows resource file template.
+ * @note The final `windows.rc` is generated from this file during the CMake build.
+ * @todo Use CMake definitions directly, instead of configuring this file.
+ */
+#include "winver.h"
+VS_VERSION_INFO VERSIONINFO
+/* 4 x 16 bits from the version string (cmake/prep/rc_version.cmake): YYYY.MMDD.HHMMSS -> YYYY,MMDD,HHMM,SS */
+FILEVERSION     @BUILD_INFO_RC_FILE_VERSION@
+PRODUCTVERSION  @BUILD_INFO_RC_FILE_VERSION@
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       @BUILD_INFO_RC_FILEFLAGS@
+FILEOS          VOS__WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904E4"
+        BEGIN
+            VALUE "CompanyName",      "AlkaidLab\0"
+            VALUE "FileDescription",  "Foundation Sunshine\0"
+            VALUE "FileVersion",      "@PROJECT_VERSION@\0"
+            VALUE "InternalName",     "Sunshine\0"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 AlkaidLab and Foundation Sunshine contributors\0"
+            VALUE "ProductName",      "Foundation Sunshine\0"
+            VALUE "ProductVersion",   "@PROJECT_VERSION@\0"
+@BUILD_INFO_RC_PRIVATE_BUILD@
+            /* Build identity (cmake/prep/build_info.cmake): custom String keys the panel reads with VerQueryValueW. */
+            VALUE "Commit",           "@BUILD_INFO_COMMIT@\0"
+            VALUE "Branch",           "@BUILD_INFO_BRANCH@\0"
+            VALUE "Dirty",            "@BUILD_INFO_DIRTY@\0"
+            VALUE "Channel",          "@BUILD_INFO_CHANNEL@\0"
+            VALUE "BuildTime",        "@BUILD_INFO_TIME_UTC@\0"
+            VALUE "Variant",          "@BUILD_INFO_VARIANT@\0"
+            VALUE "Package",          "@BUILD_INFO_PACKAGE@\0"
+            VALUE "Builder",          "@BUILD_INFO_BUILDER@\0"
+            VALUE "CiRun",            "@BUILD_INFO_CI_RUN@\0"
+        END
+    END
+
+    BLOCK "VarFileInfo"
+    BEGIN
+        /* The following line should only be modified for localized versions.     */
+        /* It consists of any number of WORD,WORD pairs, with each pair           */
+        /* describing a language,codepage combination supported by the file.      */
+        /*                                                                        */
+        /* For example, a file might have values "0x409,1252" indicating that it  */
+        /* supports English language (0x409) in the Windows ANSI codepage (1252). */
+
+        VALUE "Translation", 0x409, 1252
+
+    END
+END
+SuperDuperAmazing   ICON    DISCARDABLE    "@SUNSHINE_ICON_PATH@"
