@@ -22,7 +22,11 @@ class BuildWorkflowTest(unittest.TestCase):
         target = events['workflow_dispatch']['inputs']['target']
         self.assertEqual((target['type'], target['default'], target['options']),
                          ('choice', 'windows-x64', ['windows-x64']))
-        self.assertEqual(set(self.workflow['jobs']), {'build_win'})
+        self.assertEqual(set(self.workflow['jobs']), {'build_win', 'verify_existing'})
+        verify = self.workflow['jobs']['verify_existing']
+        self.assertEqual(verify['permissions'], {'actions': 'read', 'contents': 'read'})
+        self.assertIn("inputs.verify_run != ''", verify['if'])
+        self.assertIn("inputs.verify_run == ''", self.job['if'])
         self.assertNotIn('strategy', self.job)
 
     def test_permissions_and_upload(self):

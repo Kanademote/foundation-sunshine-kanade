@@ -10,6 +10,10 @@ on:
         default: windows-x64
         options:
           - windows-x64
+      verify_run:
+        description: 'Optional: test the portable ZIP from this successful build run instead of recompiling'
+        required: false
+        type: string
   # Bootstrap and warm the cache on this exact ref without merging to the default branch.
   push:
     branches: [ci/windows-x64]
@@ -22,7 +26,46 @@ env:
   TOOLCHAIN: clang
 
 jobs:
+  verify_existing:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_run != ''
+    name: Verify existing Windows host package
+    runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select a successful same-branch binary from this workflow
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.verify_run }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUN_ID -notmatch '^[1-9][0-9]{0,19}$') { throw 'Invalid run ID' }
+          $r = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($r.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or $r.head_branch -ne $env:GITHUB_REF_NAME -or
+              $r.conclusion -ne 'success' -or $r.event -notin @('push', 'workflow_dispatch') -or
+              $r.path -ne '.github/workflows/main.yml' -or $r.head_sha -notmatch '^[a-f0-9]{40}$') { throw 'Untrusted or unsuccessful run' }
+          git merge-base --is-ancestor $r.head_sha HEAD
+          "artifact=foundation-sunshine-windows-x64-$($r.head_sha.Substring(0,8))" >> $env:GITHUB_OUTPUT
+          "Testing existing binary from $($r.html_url), SHA $($r.head_sha)" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verify_run }}
+          name: ${{ steps.source.outputs.artifact }}
+          path: ${{ runner.temp }}/package
+      - name: Verify persisted configuration and failure rollback (no native launch)
+        shell: powershell
+        run: ./scripts/test-managed-host-artifact.ps1 -ArtifactZip "$env:RUNNER_TEMP/package/sunshine-windows-portable.zip"
+
   build_win:
+    if: github.event_name != 'workflow_dispatch' || inputs.verify_run == ''
     name: Windows x64
     runs-on: windows-latest
     steps:
