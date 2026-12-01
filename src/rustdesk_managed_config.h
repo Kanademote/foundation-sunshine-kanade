@@ -264,6 +264,15 @@ namespace rustdesk_managed {
 
   /** @brief Dispatch only the isolated managed commands; never fall through to native startup. */
   inline int run_config(int argc, char *argv[]) {
+    if (argc == 3 && std::string_view {argv[2]} == "capabilities") {
+#ifdef _WIN32
+      if (!authorized()) return failure("access_denied");
+      std::cout << R"({"ok":true,"protocol":2,"fields":[{"key":"max_bitrate","unit":"kbps","min":500,"max":100000,"zero":"unlimited","applies":"next_stream"}],"profiles":[{"width":1280,"height":720,"fps":[30,60]},{"width":1920,"height":1080,"fps":[30,60]}],"requested_bitrate":{"unit":"kbps","min":500,"max":50000}})" << '\n';
+      return 0;
+#else
+      return failure("unsupported_platform");
+#endif
+    }
     const bool get = argc == 4 && std::string_view {argv[2]} == "get-config" && std::string_view {argv[3]} == key;
     const bool set = argc == 5 && std::string_view {argv[2]} == "set-config" && std::string_view {argv[3]} == key;
     if (!get && !set) {

@@ -2,6 +2,8 @@
 
 // Included only by the Windows entry point, after windows.h.
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
@@ -21,7 +23,35 @@ namespace platf::dxgi {
 namespace rustdesk_managed {
   using namespace std::chrono_literals;
   constexpr std::size_t max_record = 8 * 1024 * 1024;
-  constexpr int target_kbps = 4000;
+
+  struct stream_profile {
+    int width = 1280;
+    int height = 720;
+    int fps = 30;
+    int kbps = 4000;
+    bool announce = false;
+  };
+
+  inline std::optional<int> decimal(std::string_view text) {
+    if (text.empty() || text.size() > 5 || text.find_first_not_of("0123456789") != text.npos) return std::nullopt;
+    int number = 0;
+    const auto end = text.data() + text.size();
+    const auto [ptr, error] = std::from_chars(text.data(), end, number);
+    return error == std::errc {} && ptr == end ? std::optional<int>(number) : std::nullopt;
+  }
+
+  inline std::optional<stream_profile> parse_stream_profile(int argc, char *argv[]) {
+    if (argc == 3) return stream_profile {};
+    if (argc != 7) return std::nullopt;
+    const auto width = decimal(argv[3]);
+    const auto height = decimal(argv[4]);
+    const auto fps = decimal(argv[5]);
+    const auto kbps = decimal(argv[6]);
+    if (!((width == 1280 && height == 720) || (width == 1920 && height == 1080)) ||
+        !(fps == 30 || fps == 60) || !kbps || *kbps < 500 || *kbps > 50000) return std::nullopt;
+    return stream_profile {*width, *height, *fps, *kbps, true};
+  }
+
 
   inline std::filesystem::path managed_directory() {
     PWSTR program_files = nullptr;
@@ -227,7 +257,7 @@ namespace rustdesk_managed {
   }
 
   inline int
-  stream() {
+  stream(stream_profile profile) {
     const auto lease = GetStdHandle(STD_INPUT_HANDLE);
     const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
     if (!trusted_launcher(lease, output)) {
@@ -261,8 +291,8 @@ namespace rustdesk_managed {
     }
     const int configured_kbps = *configured;
     config::set_host_max_bitrate_kbps(configured_kbps);
-    const int effective_kbps = configured_kbps > 0 ? std::min(configured_kbps, target_kbps) : target_kbps;
-    std::fprintf(stderr, "Sunshine managed stream: max_bitrate=%d kbps, effective=%d kbps\n", configured_kbps, effective_kbps);
+    if (configured_kbps > 0) profile.kbps = std::min(configured_kbps, profile.kbps);
+    std::fprintf(stderr, "Sunshine managed stream: max_bitrate=%d kbps, effective=%d kbps\n", configured_kbps, profile.kbps);
 
     // platf::init also changes the default playback device in some cases.
     const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -272,12 +302,12 @@ namespace rustdesk_managed {
     auto session_mail = std::make_shared<safe::mail_raw_t>();
     auto idr = session_mail->event<bool>(mail::idr);
 
-    std::thread([session_mail, effective_kbps] {
+    std::thread([session_mail, profile] {
       video::config_t video_config {};
-      video_config.width = 1280;
-      video_config.height = 720;
-      video_config.framerate = 30;
-      video_config.bitrate = effective_kbps;
+      video_config.width = profile.width;
+      video_config.height = profile.height;
+      video_config.framerate = profile.fps;
+      video_config.bitrate = profile.kbps;
       video_config.slicesPerFrame = 1;
       video_config.numRefFrames = 1;
       video::capture(session_mail, video_config, 1, std::nullopt, 1024);
@@ -294,6 +324,7 @@ namespace rustdesk_managed {
     }).detach();
 
     bool need_idr = true;
+    bool profile_pending = profile.announce;
     std::int64_t last_frame = 0;
     for (;;) {
       // Single writer: video and audio must not interleave their record bytes.
@@ -305,11 +336,25 @@ namespace rustdesk_managed {
         }
         if (!need_idr || packet.is_idr()) {
           const auto unit = access_unit(packet);
+          if (unit.size() >= max_record) stop(3);
           if (!std::string_view(unit).starts_with(std::string_view("\0\0\1", 3)) &&
               !std::string_view(unit).starts_with(std::string_view("\0\0\0\1", 4))) stop(3);
           if (packet.is_idr() && !has_idr_headers(unit)) {
             std::fputs("Sunshine managed stream: encoder IDR lacks Annex-B SPS/PPS/IDR NALs\n", stderr);
             stop(3);
+          }
+          if (profile_pending) {
+            // Wait for an actual encoder output with decoder configuration.
+            // This record acknowledges the profile; it is not a media frame.
+            std::array<std::uint8_t, 16> payload {};
+            std::size_t pos = 0;
+            for (const auto value : {profile.width, profile.height, profile.fps, profile.kbps}) {
+              for (unsigned shift = 0; shift < 32; shift += 8) {
+                payload[pos++] = static_cast<std::uint8_t>(static_cast<std::uint32_t>(value) >> shift);
+              }
+            }
+            emit(media, 3, payload.data(), payload.size());
+            profile_pending = false;
           }
           emit(media, 1, unit.data(), unit.size());
           need_idr = false;
@@ -318,6 +363,7 @@ namespace rustdesk_managed {
       }
       for (int i = 0; i < 8 && audio_packets->peek(); ++i) {
         if (auto audio = audio_packets->pop(0ms)) {
+          if (profile_pending) continue;
           const auto &payload = audio->second;
           emit(media, 2, payload.begin(), payload.size());
         }
@@ -327,7 +373,14 @@ namespace rustdesk_managed {
 
   inline int
   run(int argc, char *argv[]) {
-    if (argc == 3 && std::string_view(argv[2]) == "stream") return stream();
+    if (argc >= 3 && std::string_view(argv[2]) == "stream") {
+      const auto profile = parse_stream_profile(argc, argv);
+      if (!profile) {
+        std::fputs("Sunshine managed stream: invalid stream profile\n", stderr);
+        return 2;
+      }
+      return stream(*profile);
+    }
     return run_config(argc, argv);
   }
 }  // namespace rustdesk_managed
