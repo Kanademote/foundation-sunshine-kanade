@@ -298,7 +298,7 @@ namespace rustdesk_managed {
     for (;;) {
       // Single writer: video and audio must not interleave their record bytes.
       if (auto frame = video_packets->pop(2ms)) {
-        auto &packet = **frame;
+        auto &packet = *frame;
         if (!need_idr && packet.frame_index() != last_frame + 1) {
           need_idr = true;
           if (!packet.is_idr()) idr->raise(true);
