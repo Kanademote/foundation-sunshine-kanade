@@ -392,6 +392,9 @@ namespace rustdesk_managed {
       stop(3);
     }).detach();
     std::thread([session_mail] {
+      // WASAPI creates its COM objects on this worker, not on the launcher thread.
+      auto audio_thread = platf::init_audio_thread();
+      if (!audio_thread) return;
       audio::config_t audio_config {};
       audio_config.packetDuration = 5;
       audio_config.channels = 2;
