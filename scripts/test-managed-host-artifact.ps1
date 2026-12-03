@@ -130,6 +130,7 @@ try {
     Assert-Denied @('--launch') $native
     Assert-Denied @('--resume') $native
     Assert-Denied @('--rustdesk-managed','stream','1280','720','30','2000') 'Sunshine managed stream: rejected launcher or pipe handles'
+    Assert-Denied @('--rustdesk-managed','check-launcher') ''
     Assert-Config @('launch') 0 'invalid_arguments'
     $misplaced = Invoke-Host $exe @('--version','--rustdesk-managed','stream')
     if ($misplaced.Code -ne 2 -or $misplaced.Out -or $misplaced.Err) { throw 'Misplaced managed invocation was not rejected.' }

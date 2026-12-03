@@ -354,7 +354,7 @@ namespace rustdesk_managed {
     std::thread(watch_lease, lease).detach();
 
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) ||
-        !platf::initialize_user_registry()) stop(3);
+        !platf::initialize_user_registry()) stop(21);
     auto log = logging::init(2, {}, false, true);
     mail::man = std::make_shared<safe::mail_raw_t>();
     task_pool.start(1);
@@ -364,7 +364,7 @@ namespace rustdesk_managed {
     const auto configured = load_stream_bitrate();
     if (!configured) {
       std::fputs("Sunshine managed stream: invalid or inaccessible sunshine.conf max_bitrate\n", stderr);
-      stop(2);
+      stop(23);
     }
     const int configured_kbps = *configured;
     config::set_host_max_bitrate_kbps(configured_kbps);
@@ -373,7 +373,8 @@ namespace rustdesk_managed {
 
     // platf::init also changes the default playback device in some cases.
     const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(com) || platf::dxgi::init() || video::probe_encoders(std::nullopt, false) != 0) stop(3);
+    if (FAILED(com) || platf::dxgi::init()) stop(21);
+    if (video::probe_encoders(std::nullopt, false) != 0) stop(22);
     const auto video_packets = mail::man->queue<video::packet_t>(mail::video_packets);
     const auto audio_packets = mail::man->queue<audio::packet_t>(mail::audio_packets);
     auto session_mail = std::make_shared<safe::mail_raw_t>();
@@ -418,7 +419,7 @@ namespace rustdesk_managed {
               !std::string_view(unit).starts_with(std::string_view("\0\0\0\1", 4))) stop(3);
           if (packet.is_idr() && !has_idr_headers(unit)) {
             std::fputs("Sunshine managed stream: encoder IDR lacks Annex-B SPS/PPS/IDR NALs\n", stderr);
-            stop(3);
+            stop(24);
           }
           if (profile_pending) {
             // Wait for an actual encoder output with decoder configuration.
@@ -450,6 +451,13 @@ namespace rustdesk_managed {
 
   inline int
   run(int argc, char *argv[]) {
+    if (argc == 3 && std::string_view(argv[2]) == "check-launcher") {
+      // Same prerequisite as stream(), without initializing audio/video or reading a desktop.
+      if (!trusted_launcher(GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE))) return 2;
+      if (!load_stream_bitrate()) return 23;
+      constexpr std::string_view ready = "RDM-WIN-READY-1\n";
+      return write_all(GetStdHandle(STD_OUTPUT_HANDLE), ready.data(), ready.size()) ? 0 : 2;
+    }
     if (argc >= 3 && std::string_view(argv[2]) == "stream") {
       const auto profile = parse_stream_profile(argc, argv);
       if (!profile) {

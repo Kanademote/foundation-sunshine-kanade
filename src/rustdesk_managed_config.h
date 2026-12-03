@@ -169,7 +169,13 @@ namespace rustdesk_managed {
       }
       if (header.AceType == ACCESS_ALLOWED_ACE_TYPE) {
         auto &ace = *static_cast<ACCESS_ALLOWED_ACE *>(entry);
-        safe = !(ace.Mask & denied_rights) || trusted_sid(&ace.SidStart);
+        // CREATOR OWNER is an inheritance placeholder, not a logon principal.
+        // On a registry ancestor (including HKLM\SOFTWARE), Windows can leave
+        // it on a container-inherit ACE without INHERIT_ONLY. Every actual
+        // descendant/key and its concrete owner are separately checked.
+        const bool creator_template = object_type == SE_REGISTRY_KEY &&
+          (header.AceFlags & CONTAINER_INHERIT_ACE) && IsWellKnownSid(&ace.SidStart, WinCreatorOwnerSid);
+        safe = !(ace.Mask & denied_rights) || trusted_sid(&ace.SidStart) || creator_template;
       } else if (header.AceType != ACCESS_DENIED_ACE_TYPE) {
         safe = false;
       }
