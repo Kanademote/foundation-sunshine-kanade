@@ -42,11 +42,13 @@ configure_file("${PROJECT_SOURCE_DIR}/src/assets/abr_prompt.md"
 include(${CMAKE_MODULE_PATH}/packaging/assets.cmake)
 
 # install built vite assets
-install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assets/web"
-        DESTINATION "${SUNSHINE_ASSETS_DIR}")
+if(NOT SUNSHINE_RUSTDESK_MANAGED_ONLY)
+    install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assets/web"
+            DESTINATION "${SUNSHINE_ASSETS_DIR}")
+endif()
 
 # install sunshine control panel (Tauri GUI) — from pre-built download
-if(WIN32)
+if(WIN32 AND NOT SUNSHINE_RUSTDESK_MANAGED_ONLY)
     option(SUNSHINE_PREFER_LOCAL_GUI "Prefer a locally-built Tauri GUI over the downloaded GUI binary" ON)
 
     set(_local_gui_dir "")

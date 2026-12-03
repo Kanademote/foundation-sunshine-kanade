@@ -6,13 +6,11 @@ Tests a Windows portable artifact without reading or changing production configu
   .\scripts\test-managed-host-artifact.ps1 -ArtifactZip C:\Downloads\Sunshine.Portable-x64.zip
 .NOTES
 Run elevated in Windows PowerShell (powershell.exe). Uses a new, disposable ACL-protected fixture at the system drive root
-(not Windows, Program Files, or an existing installation). The optional installed
-test uses only --version, whose standalone path exits before native initialization.
+(not Windows, Program Files, or an existing installation).
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ArtifactZip,
-    [switch]$CheckInstalledDenial
+    [Parameter(Mandatory)][string]$ArtifactZip
 )
 
 Set-StrictMode -Version Latest
@@ -36,6 +34,7 @@ function Invoke-Host([string]$Exe, [string[]]$Arguments) {
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
+    $start.RedirectStandardInput = $true
     $process = [Diagnostics.Process]::Start($start)
     try {
         $out = $process.StandardOutput.ReadToEndAsync()
@@ -67,6 +66,14 @@ function Assert-Hash([string]$Path, [string]$Expected) {
     if ((Get-FileHash -LiteralPath $Path).Hash -ne $Expected) { throw "Unexpected modification: $Path" }
 }
 
+function Assert-Denied([string[]]$Arguments, [string]$Diagnostic) {
+    $result = Invoke-Host $exe $Arguments
+    if ($result.Code -ne 2 -or $result.Out -or $result.Err.Trim() -cne $Diagnostic) {
+        throw "Expected early denial for '$($Arguments -join ' ')'; got exit $($result.Code), stdout: $($result.Out), stderr: $($result.Err)"
+    }
+    Write-Host "PASS early denial: '$($Arguments -join ' ')'"
+}
+
 if (Test-Path -LiteralPath $fixture) { throw 'Fixture collision.' }
 [void][IO.Directory]::CreateDirectory($fixture, $acl)
 try {
@@ -75,6 +82,11 @@ try {
     $binaries = @(Get-ChildItem -LiteralPath $extract -Filter 'sunshine.exe' -File -Recurse)
     if ($binaries.Count -ne 1) { throw 'Expected exactly one sunshine.exe in the portable ZIP.' }
     $exe = $binaries[0].FullName
+    foreach ($relative in @('assets\web', 'assets\gui', 'tools\sunshinesvc.exe', 'install_portable.bat', 'uninstall_portable.bat')) {
+        if (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) $relative)) {
+            throw "Standalone payload in managed archive: $relative"
+        }
+    }
     $configDir = Join-Path (Split-Path -Parent $exe) 'config'
     [void][IO.Directory]::CreateDirectory($configDir)
     $config = Join-Path $configDir 'sunshine.conf'
@@ -98,6 +110,38 @@ try {
         Set-Acl -LiteralPath $item.FullName -AclObject $itemAcl
     }
     $stateHash = (Get-FileHash -LiteralPath $state).Hash
+    $originalHash = (Get-FileHash -LiteralPath $config).Hash
+    $plain = Invoke-Host $exe @('--version')
+    $version = Invoke-Host $exe @('--version','--json')
+    $identity = ConvertFrom-Json -InputObject $version.Out
+    if ($plain.Code -ne 0 -or $plain.Out -notmatch ' version: \S' -or $plain.Err -or
+        $version.Code -ne 0 -or $version.Err -or -not $identity.version) {
+        throw 'Offline version compatibility failed.'
+    }
+    # A legacy standalone artifact also exits safely for this probe, but prints its
+    # version instead of rejecting. Never try no-argument startup before the probe.
+    $native = 'Sunshine: native startup is disabled in this RustDesk-managed build'
+    Assert-Denied @('--version','unexpected') $native
+    Assert-Denied @() $native
+    Assert-Denied @('config\sunshine.conf','upnp=enabled') $native
+    Assert-Denied @('--creds','fixture-user','fixture-password') $native
+    Assert-Denied @('--shortcut') $native
+    Assert-Denied @('--pin','1234') $native
+    Assert-Denied @('--launch') $native
+    Assert-Denied @('--resume') $native
+    Assert-Denied @('--rustdesk-managed','stream','1280','720','30','2000') 'Sunshine managed stream: rejected launcher or pipe handles'
+    Assert-Config @('launch') 0 'invalid_arguments'
+    $misplaced = Invoke-Host $exe @('--version','--rustdesk-managed','stream')
+    if ($misplaced.Code -ne 2 -or $misplaced.Out -or $misplaced.Err) { throw 'Misplaced managed invocation was not rejected.' }
+    $caps = Invoke-Host $exe @('--rustdesk-managed','capabilities')
+    $capabilities = ConvertFrom-Json -InputObject $caps.Out
+    if ($caps.Code -ne 0 -or $caps.Err -or $capabilities.ok -ne $true -or $capabilities.protocol -ne 2 -or
+        $capabilities.fields[0].key -cne 'max_bitrate' -or $capabilities.profiles.Count -ne 2) {
+        throw 'Managed capabilities compatibility failed.'
+    }
+    Assert-Hash $config $originalHash
+    Assert-Hash $state $stateHash
+    if (@(Get-ChildItem -LiteralPath $configDir -Force).Count -ne 2) { throw 'Unexpected native configuration or pairing files.' }
     Assert-Config @('get-config','max_bitrate') 2000 ''
     Assert-Config @('set-config','max_bitrate','3500') 3500 ''
     Assert-Config @('get-config','max_bitrate') 3500 ''
@@ -117,20 +161,6 @@ try {
     Write-Host 'PASS port setting and synthetic credential/pairing state unchanged'
     Write-Host 'SKIP non-admin token runtime test (this harness is elevated and does not create accounts or request credentials).'
 
-    if ($CheckInstalledDenial) {
-        $installed = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'RustDesk\sunshine.exe'
-        if (-not (Test-Path -LiteralPath $installed -PathType Leaf)) {
-            Write-Host 'SKIP installed managed denial (not installed).'
-        } else {
-            # Never issue a no-argument/service command to a production binary. --version
-            # proves the early native dispatch guard, without starting even a legacy host.
-            $result = Invoke-Host $installed @('--version')
-            if ($result.Code -ne 2 -or $result.Err -notmatch 'native startup is disabled in the RustDesk managed installation' -or $result.Out) {
-                throw 'Installed binary did not deny native dispatch before its version path.'
-            }
-            Write-Host 'PASS installed native dispatch denied without using pairing or starting a service'
-        }
-    } else { Write-Host 'SKIP installed managed denial (opt in with -CheckInstalledDenial).' }
 } finally {
     if ($fixture -notmatch '^[A-Za-z]:\\sunshine-managed-test-[a-f0-9]{32}$') { throw 'Refusing to delete unexpected fixture path.' }
     Remove-Item -LiteralPath $fixture -Recurse -Force

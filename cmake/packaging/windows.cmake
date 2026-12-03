@@ -101,7 +101,9 @@ install(TARGETS dxgi-info RUNTIME DESTINATION "tools" COMPONENT dxgi)
 install(TARGETS audio-info RUNTIME DESTINATION "tools" COMPONENT audio)
 
 # Mandatory tools
-install(TARGETS sunshinesvc RUNTIME DESTINATION "tools" COMPONENT application)
+if(NOT SUNSHINE_RUSTDESK_MANAGED_ONLY)
+  install(TARGETS sunshinesvc RUNTIME DESTINATION "tools" COMPONENT application)
+endif()
 install(TARGETS qiin-tabtip RUNTIME DESTINATION "tools" COMPONENT application)
 install(TARGETS alkaidlab_pyrowave_probe RUNTIME DESTINATION "tools" COMPONENT application)
 # The host runs the probe next to its own executable: a targeted build of sunshine must produce
@@ -122,39 +124,37 @@ install(FILES "${NEFCON_DRIVER_DIR}/nefconw.exe"
         DESTINATION "tools"
         COMPONENT application)
 
-# Mandatory scripts
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/service/"
+# Standalone service, migration and portable installation scripts.
+if(NOT SUNSHINE_RUSTDESK_MANAGED_ONLY)
+  install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/service/"
         DESTINATION "scripts"
         COMPONENT assets)
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/migration/"
+  install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/migration/"
         DESTINATION "scripts"
         COMPONENT assets)
-# Portable initialization and uninstall scripts and language files
-install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/install_portable.bat"
+  install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/install_portable.bat"
         DESTINATION "."
         COMPONENT application)
-install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/uninstall_portable.bat"
+  install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/uninstall_portable.bat"
         DESTINATION "."
         COMPONENT application)
-install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/shell/remove-shell-menus.ps1"
+  install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/shell/remove-shell-menus.ps1"
         DESTINATION "scripts"
         COMPONENT application)
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/languages/"
+  install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/languages/"
         DESTINATION "scripts/languages"
         COMPONENT application)
-# add sunshine environment to PATH
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/path/"
+  install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/path/"
         DESTINATION "scripts"
         COMPONENT assets)
-# Configurable options for the service
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/autostart/"
+  install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/autostart/"
         DESTINATION "scripts"
         COMPONENT autostart)
 
-# scripts
-install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/firewall/"
+  install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/firewall/"
         DESTINATION "scripts"
         COMPONENT firewall)
+endif()
 set(GENERATED_GAMEPAD_INSTALL_SCRIPT "${CMAKE_BINARY_DIR}/generated/install-gamepad.bat")
 configure_file(
         "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/gamepad/install-gamepad.bat.in"
@@ -290,7 +290,11 @@ set(CPACK_COMPONENT_APPLICATION_DISPLAY_NAME "${CMAKE_PROJECT_NAME}")
 set(CPACK_COMPONENT_APPLICATION_DESCRIPTION "${CMAKE_PROJECT_NAME} main application and required components.")
 set(CPACK_COMPONENT_APPLICATION_GROUP "Core")
 set(CPACK_COMPONENT_APPLICATION_REQUIRED true)
-set(CPACK_COMPONENT_APPLICATION_DEPENDS "assets;gui")
+if(SUNSHINE_RUSTDESK_MANAGED_ONLY)
+  set(CPACK_COMPONENT_APPLICATION_DEPENDS "assets")
+else()
+  set(CPACK_COMPONENT_APPLICATION_DEPENDS "assets;gui")
+endif()
 
 # Virtual Display Driver
 set(CPACK_COMPONENT_VDD_DISPLAY_NAME "Zako Display Driver")
@@ -342,7 +346,11 @@ set(CPACK_COMPONENT_GAMEPAD_DESCRIPTION "Scripts to install and uninstall Virtua
 set(CPACK_COMPONENT_GAMEPAD_GROUP "Scripts")
 
 # include specific packaging
-include(${CMAKE_MODULE_PATH}/packaging/windows_innosetup.cmake)
+if(NOT SUNSHINE_RUSTDESK_MANAGED_ONLY)
+  include(${CMAKE_MODULE_PATH}/packaging/windows_innosetup.cmake)
+else()
+  set(CPACK_GENERATOR ZIP)
+endif()
 # Legacy NSIS/WiX (kept for reference, no longer used)
 # include(${CMAKE_MODULE_PATH}/packaging/windows_nsis.cmake)
 # include(${CMAKE_MODULE_PATH}/packaging/windows_wix.cmake)

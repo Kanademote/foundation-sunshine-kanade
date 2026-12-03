@@ -104,6 +104,9 @@ if (TARGET sunshine_dlssnr_adapter)
     add_dependencies(sunshine sunshine_dlssnr_adapter)
 endif ()
 target_compile_definitions(sunshine PUBLIC ${SUNSHINE_DEFINITIONS})
+if(SUNSHINE_RUSTDESK_MANAGED_ONLY)
+    target_compile_definitions(sunshine PRIVATE SUNSHINE_RUSTDESK_MANAGED_ONLY)
+endif()
 set_target_properties(sunshine PROPERTIES CXX_STANDARD 23
         VERSION ${PROJECT_VERSION}
         SOVERSION ${PROJECT_VERSION_MAJOR})
@@ -152,7 +155,9 @@ else()
     set(NPM_BUILD_HOMEBREW "")
 endif()
 
-include(${CMAKE_MODULE_PATH}/targets/web_ui.cmake)
+if(NOT SUNSHINE_RUSTDESK_MANAGED_ONLY)
+    include(${CMAKE_MODULE_PATH}/targets/web_ui.cmake)
+endif()
 
 # docs
 if(BUILD_DOCS)

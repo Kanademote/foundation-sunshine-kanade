@@ -19,6 +19,10 @@ option(SUNSHINE_PRECOMPILED_HEADERS "Precompile the heavy common headers for tar
 option(SUNSHINE_CONFIGURE_ONLY "Configure special files only, then exit." OFF)
 
 option(SUNSHINE_ENABLE_TRAY "Enable system tray icon. This option will be ignored on macOS." ON)
+option(SUNSHINE_RUSTDESK_MANAGED_ONLY "Build a Windows host for RustDesk-managed use only" OFF)
+if(SUNSHINE_RUSTDESK_MANAGED_ONLY AND NOT WIN32)
+    message(FATAL_ERROR "SUNSHINE_RUSTDESK_MANAGED_ONLY requires Windows")
+endif()
 option(SUNSHINE_REQUIRE_TRAY "Require system tray icon. Fail the build if tray requirements are not met." ON)
 option(SUNSHINE_ENABLE_LEGACY_TRAY "Use the in-process C++ tray instead of the Windows GUI user agent." OFF)
 

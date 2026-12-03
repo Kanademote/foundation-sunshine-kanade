@@ -341,6 +341,16 @@ private:
   startup::bounded_thread_t thread_ { 3s };
 };
 
+static int
+print_version(bool json) {
+  if (json) {
+    std::cout << build_info::to_json(build_info::current()).dump() << std::endl;
+  } else {
+    std::cout << build_info::product_name() << " version: " << build_info::version() << std::endl;
+  }
+  return 0;
+}
+
 int
 main(int argc, char *argv[]) {
   // Never let a malformed managed invocation fall through to native startup.
@@ -354,11 +364,22 @@ main(int argc, char *argv[]) {
 #endif
     }
   }
+#if defined(SUNSHINE_RUSTDESK_MANAGED_ONLY)
+  // This artifact never enters native initialization, regardless of its name,
+  // working directory, install path or configuration. Version queries are offline.
+  if ((argc == 2 || (argc == 3 && std::string_view(argv[2]) == "--json"sv)) &&
+      std::string_view(argv[1]) == "--version"sv) {
+    return print_version(argc == 3);
+  }
+  std::cerr << "Sunshine: native startup is disabled in this RustDesk-managed build\n";
+  return 2;
+#else
 #ifdef _WIN32
   if (rustdesk_managed::native_start_blocked()) {
     std::cerr << "Sunshine: native startup is disabled in the RustDesk managed installation\n";
     return 2;
   }
+#endif
 #endif
   lifetime::argv = argv;
 
@@ -403,12 +424,10 @@ main(int argc, char *argv[]) {
       // `--version --json`: the build identity (build_info.h), one JSON object on stdout
       for (int j = 1; j < argc; ++j) {
         if (std::string_view(argv[j]) == "--json"sv) {
-          std::cout << build_info::to_json(build_info::current()).dump() << std::endl;
-          return 0;
+          return print_version(true);
         }
       }
-      std::cout << build_info::product_name() << " version: " << build_info::version() << std::endl;
-      return 0;
+      return print_version(false);
     }
   }
 
