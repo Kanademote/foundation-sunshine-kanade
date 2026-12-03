@@ -53,11 +53,80 @@ namespace rustdesk_managed {
   }
 
 
-  inline std::filesystem::path managed_directory() {
+  inline std::filesystem::path legacy_managed_directory() {
     PWSTR program_files = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFilesX64, KF_FLAG_DEFAULT_PATH, nullptr, &program_files))) return {};
     auto free_path = util::fail_guard([&]() { CoTaskMemFree(program_files); });
     return std::filesystem::path(program_files) / L"RustDesk";
+  }
+
+  struct registry_key {
+    HKEY value = nullptr;
+    registry_key() = default;
+    registry_key(const registry_key &) = delete;
+    registry_key &operator=(const registry_key &) = delete;
+    ~registry_key() { if (value) RegCloseKey(value); }
+  };
+
+  inline bool trusted_registry_key(HKEY key) {
+    // REG_OPTION_OPEN_LINK opens the link itself. Reject link keys rather
+    // than following their target or treating a missing target as no record.
+    DWORD type = 0;
+    if (RegQueryValueExW(key, L"SymbolicLinkValue", nullptr, &type, nullptr, nullptr) != ERROR_FILE_NOT_FOUND) return false;
+    return trusted_acl(key, modify | KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_CREATE_LINK, SE_REGISTRY_KEY);
+  }
+
+  inline std::filesystem::path managed_directory() {
+    constexpr auto access = KEY_QUERY_VALUE | KEY_WOW64_64KEY | READ_CONTROL;
+    registry_key software, vendor, record;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE", REG_OPTION_OPEN_LINK, access, &software.value) != ERROR_SUCCESS ||
+        !trusted_registry_key(software.value)) return {};
+    auto status = RegOpenKeyExW(software.value, L"Kanademote", REG_OPTION_OPEN_LINK, access, &vendor.value);
+    if (status == ERROR_FILE_NOT_FOUND) return legacy_managed_directory();
+    if (status != ERROR_SUCCESS || !trusted_registry_key(vendor.value)) return {};
+    status = RegOpenKeyExW(vendor.value, L"ManagedStream", REG_OPTION_OPEN_LINK, access, &record.value);
+    if (status == ERROR_FILE_NOT_FOUND) return legacy_managed_directory();
+    if (status != ERROR_SUCCESS || !trusted_registry_key(record.value)) return {};
+
+    // Read raw REG_SZ bytes. Do not expand environment variables or silently
+    // repair missing terminators/embedded NULs in administrator data.
+    wchar_t value[32768];
+    DWORD kind = 0, bytes = sizeof(value);
+    if (RegQueryValueExW(record.value, L"InstallLocation", nullptr, &kind, reinterpret_cast<BYTE *>(value), &bytes) != ERROR_SUCCESS ||
+        kind != REG_SZ || bytes < 2 * sizeof(wchar_t) || bytes % sizeof(wchar_t)) return {};
+    const auto length = bytes / sizeof(wchar_t) - 1;
+    if (value[length] != L'\0' || std::wstring_view(value, length).find(L'\0') != std::wstring_view::npos) return {};
+    std::filesystem::path directory {std::wstring_view(value, length)};
+    return valid_install_path(directory) ? directory : std::filesystem::path {};
+  }
+
+  inline bool same_path(const std::filesystem::path &lhs, const std::filesystem::path &rhs) {
+    return CompareStringOrdinal(lhs.c_str(), -1, rhs.c_str(), -1, TRUE) == CSTR_EQUAL;
+  }
+
+  inline std::filesystem::path canonical_dos_path(const std::filesystem::path &path) {
+    std::error_code error;
+    auto resolved = std::filesystem::canonical(path, error).native();
+    if (error) return {};
+    if (resolved.starts_with(L"\\\\?\\")) resolved.erase(0, 4);
+    const std::filesystem::path result {resolved};
+    return valid_install_path(result) ? result : std::filesystem::path {};
+  }
+
+  inline bool machine_drive(const std::filesystem::path &directory) {
+    // Drive letters can have logon-local DOS device overrides. Bind the
+    // configured drive to its machine-global volume before trusting its files.
+    constexpr auto flags = FILE_FLAG_BACKUP_SEMANTICS | open_reparse;
+    const auto drive = directory.root_path().native();
+    const auto global = L"\\\\?\\GLOBALROOT\\GLOBAL??\\" + drive;
+    file_handle local_root {CreateFileW(drive.c_str(), FILE_READ_ATTRIBUTES, config_share, nullptr, OPEN_EXISTING, flags, nullptr)};
+    file_handle global_root {CreateFileW(global.c_str(), FILE_READ_ATTRIBUTES, config_share, nullptr, OPEN_EXISTING, flags, nullptr)};
+    FILE_ID_INFO local {}, machine {};
+    return local_root.value != INVALID_HANDLE_VALUE && global_root.value != INVALID_HANDLE_VALUE &&
+           GetFileInformationByHandleEx(local_root.value, FileIdInfo, &local, sizeof(local)) &&
+           GetFileInformationByHandleEx(global_root.value, FileIdInfo, &machine, sizeof(machine)) &&
+           local.VolumeSerialNumber == machine.VolumeSerialNumber &&
+           std::equal(std::begin(local.FileId.Identifier), std::end(local.FileId.Identifier), std::begin(machine.FileId.Identifier));
   }
 
   inline bool native_start_blocked() {
@@ -68,7 +137,7 @@ namespace rustdesk_managed {
     const std::filesystem::path module {image};
     const auto in_install = [&install](const std::filesystem::path &path) {
       for (auto parent = path.parent_path(); !parent.empty();) {
-        if (CompareStringOrdinal(parent.c_str(), -1, install.c_str(), -1, TRUE) == CSTR_EQUAL) return true;
+        if (same_path(parent, install)) return true;
         auto next = parent.parent_path();
         if (next == parent) break;
         parent = std::move(next);
@@ -127,22 +196,30 @@ namespace rustdesk_managed {
       return false;
     }
 
-    wchar_t image[32768];
-    DWORD count = _countof(image);
-    if (!QueryFullProcessImageNameW(parent, 0, image, &count)) return false;
-    const auto install = managed_directory();
-    if (install.empty()) return false;
-    const auto executable = install / L"rustdesk.exe";
-    if (CompareStringOrdinal(image, static_cast<int>(count), executable.c_str(), -1, TRUE) != CSTR_EQUAL) return false;
-    // Trust the administrator-managed Program Files install, not an arbitrary
-    // executable with the expected basename or a junction into a writable tree.
-    if (!trusted_directories(install)) return false;
-    file_handle launcher {CreateFileW(executable.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-      nullptr, OPEN_EXISTING, open_reparse, nullptr)};
-    BY_HANDLE_FILE_INFORMATION info {};
-    return launcher.value != INVALID_HANDLE_VALUE && GetFileType(launcher.value) == FILE_TYPE_DISK &&
-           GetFileInformationByHandle(launcher.value, &info) && info.nNumberOfLinks == 1 &&
-           !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && trusted_acl(launcher.value, modify | write_data);
+    try {
+      const auto install = managed_directory();
+      if (install.empty() || !machine_drive(install) || !trusted_directories(install)) return false;
+      const auto root = canonical_dos_path(install);
+      if (root.empty() || !machine_drive(root) || !trusted_directories(root)) return false;
+      wchar_t image[32768];
+      DWORD count = _countof(image);
+      if (!QueryFullProcessImageNameW(parent, 0, image, &count)) return false;
+      const std::filesystem::path launcher {std::wstring_view(image, count)};
+      const auto host = module_image();
+      const auto trusted_image = [&](const std::filesystem::path &path, const wchar_t *name) {
+        if (!valid_install_path(path) || !machine_drive(path) || !trusted_directories(path.parent_path())) return false;
+        file_handle file {CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+          nullptr, OPEN_EXISTING, open_reparse, nullptr)};
+        if (!trusted_image_file(file.value)) return false;
+        const auto resolved = canonical_dos_path(path);
+        // Compare the resolved directory with exact case: Windows can enable
+        // case-sensitive directories. The fixed executable names remain case-insensitive.
+        return !resolved.empty() && resolved.parent_path() == root && same_path(resolved.filename(), name);
+      };
+      return trusted_image(launcher, L"rustdesk.exe") && trusted_image(host, L"sunshine.exe");
+    } catch (const std::exception &) {
+      return false;
+    }
   }
 
   inline void

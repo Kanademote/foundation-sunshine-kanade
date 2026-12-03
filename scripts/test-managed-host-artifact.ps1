@@ -157,6 +157,17 @@ try {
     finally { $lock.Dispose() }
     Assert-Hash $config $configHash
     Assert-Hash $state $stateHash
+    # A protected config must not authorize a binary that regular users can write.
+    $protectedExeAcl = Get-Acl -LiteralPath $exe
+    $unsafeExeAcl = Get-Acl -LiteralPath $exe
+    $usersSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+    $unsafeExeAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($usersSid, [Security.AccessControl.FileSystemRights]::WriteData, [Security.AccessControl.AccessControlType]::Allow))
+    Set-Acl -LiteralPath $exe -AclObject $unsafeExeAcl
+    try { Assert-Config @('get-config','max_bitrate') 0 'config_unavailable' }
+    finally { Set-Acl -LiteralPath $exe -AclObject $protectedExeAcl }
+    Assert-Config @('get-config','max_bitrate') 3500 ''
+    Assert-Hash $config $configHash
+    Assert-Hash $state $stateHash
     if (@(Get-ChildItem -LiteralPath $configDir -Filter '*.rustdesk-*.tmp').Count) { throw 'Staged config file was not cleaned up.' }
     Write-Host 'PASS port setting and synthetic credential/pairing state unchanged'
     Write-Host 'SKIP non-admin token runtime test (this harness is elevated and does not create accounts or request credentials).'

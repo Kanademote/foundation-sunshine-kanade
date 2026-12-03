@@ -140,11 +140,11 @@ namespace rustdesk_managed {
   }
 
   /** @brief Reject files or directories whose owner or dangerous allow ACEs are not trusted. */
-  inline bool trusted_acl(HANDLE handle, DWORD denied_rights) {
+  inline bool trusted_acl(HANDLE handle, DWORD denied_rights, SE_OBJECT_TYPE object_type = SE_FILE_OBJECT) {
     PSID owner = nullptr;
     PACL acl = nullptr;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (GetSecurityInfo(handle, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS) {
+    if (GetSecurityInfo(handle, object_type, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS) {
       return false;
     }
     const auto trusted = [](PSID sid) {
@@ -184,6 +184,18 @@ namespace rustdesk_managed {
   inline constexpr DWORD modify = DELETE | WRITE_DAC | WRITE_OWNER | GENERIC_ALL | GENERIC_WRITE;
   inline constexpr DWORD write_data = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
 
+  inline bool valid_install_path(const std::filesystem::path &path) {
+    const auto drive = path.root_name().native();
+    if (!path.is_absolute() || drive.size() != 2 || drive[1] != L':' || !path.has_filename()) return false;
+    if (!((drive[0] >= L'A' && drive[0] <= L'Z') || (drive[0] >= L'a' && drive[0] <= L'z'))) return false;
+    for (const auto &part : path.relative_path()) {
+      const auto &name = part.native();
+      if (name.empty() || name.back() == L'.' || name.back() == L' ' || name.find_first_of(L":*?\"<>|") != name.npos ||
+          std::any_of(name.begin(), name.end(), [](wchar_t ch) { return ch < L' '; })) return false;
+    }
+    return GetDriveTypeW(path.root_path().c_str()) == DRIVE_FIXED;
+  }
+
   inline bool trusted_directory(const std::filesystem::path &directory, DWORD denied_rights) {
     file_handle folder {CreateFileW(directory.c_str(), FILE_READ_ATTRIBUTES | READ_CONTROL, config_share, nullptr, OPEN_EXISTING, open_reparse | FILE_FLAG_BACKUP_SEMANTICS, nullptr)};
     BY_HANDLE_FILE_INFORMATION info {};
@@ -201,7 +213,10 @@ namespace rustdesk_managed {
       parent = next;
     }
     for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
-      if (!trusted_directory(*it, modify | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD)) return false;
+      // Windows volume roots may allow creating siblings but not replacing the
+      // protected child. All non-root installation directories must be read-only to users.
+      const DWORD rights = *it == it->root_path() ? FILE_WRITE_ATTRIBUTES : write_data;
+      if (!trusted_directory(*it, modify | rights | FILE_DELETE_CHILD)) return false;
     }
     return trusted_directory(directory, modify | write_data | FILE_DELETE_CHILD);
   }
@@ -216,14 +231,34 @@ namespace rustdesk_managed {
     return ReadFile(file, text.data(), static_cast<DWORD>(text.size()), &read, nullptr) && read == text.size() && supported_text(text);
   }
 
+  inline std::filesystem::path module_image() {
+    wchar_t image[32768];
+    const auto count = GetModuleFileNameW(nullptr, image, _countof(image));
+    if (!count || count >= _countof(image)) return {};
+    return std::filesystem::path {std::wstring_view(image, count)};
+  }
+
+  inline bool trusted_image_file(HANDLE file) {
+    BY_HANDLE_FILE_INFORMATION info {};
+    return file != INVALID_HANDLE_VALUE && GetFileType(file) == FILE_TYPE_DISK &&
+           GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
+           !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+           trusted_acl(file, modify | write_data);
+  }
+
   inline std::filesystem::path config_path() {
-    return platf::appdata() / L"sunshine.conf";
+    const auto image = module_image();
+    if (!valid_install_path(image) || !trusted_directories(image.parent_path())) return {};
+    file_handle file {CreateFileW(image.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, config_share,
+      nullptr, OPEN_EXISTING, open_reparse, nullptr)};
+    if (!trusted_image_file(file.value)) return {};
+    return image.parent_path() / L"config" / L"sunshine.conf";
   }
 
   inline std::optional<int> load_stream_bitrate() {
     try {
       const auto path = config_path();
-      if (!trusted_directories(path.parent_path())) return std::nullopt;
+      if (path.empty() || !trusted_directories(path.parent_path())) return std::nullopt;
       file_handle file {CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, open_reparse, nullptr)};
       std::string text;
       return read_config_text(file.value, text) ? effective_bitrate(text) : std::nullopt;
@@ -288,7 +323,7 @@ namespace rustdesk_managed {
     }
     try {
       const auto path = config_path();
-      if (!trusted_directories(path.parent_path())) return failure("config_unavailable");
+      if (path.empty() || !trusted_directories(path.parent_path())) return failure("config_unavailable");
       file_handle file {CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, open_reparse, nullptr)};
       std::string text;
       if (!read_config_text(file.value, text)) {
