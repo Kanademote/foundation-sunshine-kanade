@@ -15,6 +15,15 @@ on:
         description: 'Optional: test the portable ZIP from this successful build run instead of recompiling'
         required: false
         type: string
+      portable_rustdesk_run:
+        description: Successful RustDesk build run ID for portable controller verification
+        type: string
+      portable_rustdesk_sha:
+        description: Exact RustDesk source SHA
+        type: string
+      portable_rustdesk_zip_sha256:
+        description: Exact GitHub RustDesk artifact ZIP SHA256
+        type: string
   # Bootstrap and warm the cache on this exact ref without merging to the default branch.
   push:
     branches: [ci/windows-x64]
@@ -81,6 +90,19 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Compile in verified RustDesk portable runtime hashes
+        if: inputs.portable_rustdesk_run != '' || inputs.portable_rustdesk_sha != '' || inputs.portable_rustdesk_zip_sha256 != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RD_RUN: ${{ inputs.portable_rustdesk_run }}
+          RD_SHA: ${{ inputs.portable_rustdesk_sha }}
+          RD_ZIP_SHA256: ${{ inputs.portable_rustdesk_zip_sha256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python ./scripts/generate-portable-controller-pins.py "$env:RD_RUN" "$env:RD_SHA" "$env:RD_ZIP_SHA256" src/kanademote_portable_pins.h
+          if (-not (Test-Path src/kanademote_portable_pins.h)) { throw 'Portable pins were not generated' }
 
       - name: Submodules
         shell: bash

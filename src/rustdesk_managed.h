@@ -15,6 +15,7 @@
 #include "audio.h"
 #include "config.h"
 #include "rustdesk_managed_config.h"
+#include "rustdesk_portable.h"
 
 namespace platf::dxgi {
   int init();
@@ -198,14 +199,25 @@ namespace rustdesk_managed {
 
     try {
       const auto install = managed_directory();
-      if (install.empty() || !machine_drive(install) || !trusted_directories(install)) return false;
-      const auto root = canonical_dos_path(install);
-      if (root.empty() || !machine_drive(root) || !trusted_directories(root)) return false;
       wchar_t image[32768];
       DWORD count = _countof(image);
       if (!QueryFullProcessImageNameW(parent, 0, image, &count)) return false;
       const std::filesystem::path launcher {std::wstring_view(image, count)};
       const auto host = module_image();
+      const auto selector = std::getenv("RUSTDESK_MANAGED_PORTABLE");
+      if (selector && std::string_view(selector) == "1") {
+        const auto launcher_path = canonical_dos_path(launcher);
+        const auto host_path = canonical_dos_path(host);
+        if (install.empty() || launcher_path.empty() || host_path.empty() ||
+            !same_path(launcher_path.filename(), L"rustdesk.exe") || !same_path(host_path.filename(), L"sunshine.exe") ||
+            launcher_path.parent_path() != host_path.parent_path() || same_path(launcher_path.parent_path(), install) ||
+            !machine_drive(launcher_path) || !portable_tokens_match(parent)) return false;
+        if (const auto installed_root = canonical_dos_path(install); !installed_root.empty() && same_path(installed_root, launcher_path.parent_path())) return false;
+        return verify_portable_runtime(launcher_path.parent_path());
+      }
+      if (install.empty() || !machine_drive(install) || !trusted_directories(install)) return false;
+      const auto root = canonical_dos_path(install);
+      if (root.empty() || !machine_drive(root) || !trusted_directories(root)) return false;
       const auto trusted_image = [&](const std::filesystem::path &path, const wchar_t *name) {
         if (!valid_install_path(path) || !machine_drive(path) || !trusted_directories(path.parent_path())) return false;
         file_handle file {CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -361,7 +373,8 @@ namespace rustdesk_managed {
     config::audio.install_steam_drivers = false;
     config::video.hevc_mode = 1;
     config::video.av1_mode = 1;
-    const auto configured = load_stream_bitrate();
+    const auto selector = std::getenv("RUSTDESK_MANAGED_PORTABLE");
+    const auto configured = selector && std::string_view(selector) == "1" ? std::optional<int>(0) : load_stream_bitrate();
     if (!configured) {
       std::fputs("Sunshine managed stream: invalid or inaccessible sunshine.conf max_bitrate\n", stderr);
       stop(23);
@@ -391,7 +404,8 @@ namespace rustdesk_managed {
       video::capture(session_mail, video_config, 1, std::nullopt, 1024);
       stop(3);
     }).detach();
-    std::thread([session_mail] {
+    const auto capture_audio = std::getenv("RUSTDESK_MANAGED_CAPTURE_AUDIO");
+    if (!capture_audio || std::string_view(capture_audio) == "1") std::thread([session_mail] {
       // WASAPI creates its COM objects on this worker, not on the launcher thread.
       auto audio_thread = platf::init_audio_thread();
       if (!audio_thread) return;
