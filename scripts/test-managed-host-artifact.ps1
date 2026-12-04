@@ -137,6 +137,17 @@ try {
     Assert-Config @('capabilities') 0 'access_denied'
     Assert-Config @('get-config','max_bitrate') 0 'access_denied'
     Assert-Config @('set-config','max_bitrate','3500') 0 'access_denied'
+    # The managed profile must not depend on the executable's installed name.
+    $renamed = Join-Path (Split-Path -Parent $exe) 'renamed-host.exe'
+    Copy-Item -LiteralPath $exe -Destination $renamed
+    $renamedProbe = Invoke-Host $renamed @('--version','unexpected')
+    if ($renamedProbe.Code -ne 2 -or $renamedProbe.Out -or $renamedProbe.Err.Trim() -cne $native) {
+        throw 'Renamed managed host did not explicitly reject native dispatch.'
+    }
+    $renamedNative = Invoke-Host $renamed @()
+    if ($renamedNative.Code -ne 2 -or $renamedNative.Out -or $renamedNative.Err.Trim() -cne $native) {
+        throw 'Renamed managed host did not reject no-argument startup.'
+    }
     Assert-Hash $config $originalHash
     Assert-Hash $state $stateHash
     if (@(Get-ChildItem -LiteralPath $configDir -Filter '*.rustdesk-*.tmp').Count) { throw 'Staged config file was not cleaned up.' }

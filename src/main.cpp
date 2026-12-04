@@ -380,7 +380,6 @@ main(int argc, char *argv[]) {
     return 2;
   }
 #endif
-#endif
   lifetime::argv = argv;
 
 #ifdef _WIN32
@@ -949,4 +948,5 @@ main(int argc, char *argv[]) {
   g_final_exit_code.store(lifetime::desired_exit_code, std::memory_order_release);
 #endif
   return lifetime::desired_exit_code;
+#endif  // SUNSHINE_RUSTDESK_MANAGED_ONLY
 }
