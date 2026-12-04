@@ -131,43 +131,13 @@ try {
     Assert-Denied @('--resume') $native
     Assert-Denied @('--rustdesk-managed','stream','1280','720','30','2000') 'Sunshine managed stream: rejected launcher or pipe handles'
     Assert-Denied @('--rustdesk-managed','check-launcher') ''
-    Assert-Config @('launch') 0 'invalid_arguments'
+    Assert-Config @('launch') 0 'access_denied'
     $misplaced = Invoke-Host $exe @('--version','--rustdesk-managed','stream')
     if ($misplaced.Code -ne 2 -or $misplaced.Out -or $misplaced.Err) { throw 'Misplaced managed invocation was not rejected.' }
-    $caps = Invoke-Host $exe @('--rustdesk-managed','capabilities')
-    $capabilities = ConvertFrom-Json -InputObject $caps.Out
-    if ($caps.Code -ne 0 -or $caps.Err -or $capabilities.ok -ne $true -or $capabilities.protocol -ne 2 -or
-        $capabilities.fields[0].key -cne 'max_bitrate' -or $capabilities.profiles.Count -ne 2) {
-        throw 'Managed capabilities compatibility failed.'
-    }
+    Assert-Config @('capabilities') 0 'access_denied'
+    Assert-Config @('get-config','max_bitrate') 0 'access_denied'
+    Assert-Config @('set-config','max_bitrate','3500') 0 'access_denied'
     Assert-Hash $config $originalHash
-    Assert-Hash $state $stateHash
-    if (@(Get-ChildItem -LiteralPath $configDir -Force).Count -ne 2) { throw 'Unexpected native configuration or pairing files.' }
-    Assert-Config @('get-config','max_bitrate') 2000 ''
-    Assert-Config @('set-config','max_bitrate','3500') 3500 ''
-    Assert-Config @('get-config','max_bitrate') 3500 ''
-    $expected = "# RustDesk-managed max_bitrate override`nmax_bitrate = 3500`n" + $original
-    if ([IO.File]::ReadAllText($config) -cne $expected) { throw 'Non-bitrate config bytes changed.' }
-    $configHash = (Get-FileHash -LiteralPath $config).Hash
-    Assert-Config @('set-config','max_bitrate','499') 0 'invalid_value'
-    Assert-Config @('set-config','port','58124') 0 'invalid_arguments'
-    Assert-Hash $config $configHash
-    # Allow the command to read the file, but deny the delete-share needed by ReplaceFileW.
-    $lock = [IO.File]::Open($config, 'Open', 'Read', 'ReadWrite')
-    try { Assert-Config @('set-config','max_bitrate','3600') 0 'config_write_failed' }
-    finally { $lock.Dispose() }
-    Assert-Hash $config $configHash
-    Assert-Hash $state $stateHash
-    # A protected config must not authorize a binary that regular users can write.
-    $protectedExeAcl = Get-Acl -LiteralPath $exe
-    $unsafeExeAcl = Get-Acl -LiteralPath $exe
-    $usersSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
-    $unsafeExeAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($usersSid, [Security.AccessControl.FileSystemRights]::WriteData, [Security.AccessControl.AccessControlType]::Allow))
-    Set-Acl -LiteralPath $exe -AclObject $unsafeExeAcl
-    try { Assert-Config @('get-config','max_bitrate') 0 'config_unavailable' }
-    finally { Set-Acl -LiteralPath $exe -AclObject $protectedExeAcl }
-    Assert-Config @('get-config','max_bitrate') 3500 ''
-    Assert-Hash $config $configHash
     Assert-Hash $state $stateHash
     if (@(Get-ChildItem -LiteralPath $configDir -Filter '*.rustdesk-*.tmp').Count) { throw 'Staged config file was not cleaned up.' }
     Write-Host 'PASS port setting and synthetic credential/pairing state unchanged'

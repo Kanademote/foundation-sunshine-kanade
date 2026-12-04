@@ -469,6 +469,7 @@ namespace rustdesk_managed {
       }
       return stream(*profile);
     }
+    if (!trusted_launcher(GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE))) return failure("access_denied");
     return run_config(argc, argv);
   }
 }  // namespace rustdesk_managed
